@@ -1,117 +1,346 @@
+
 package com.smartstock.analyzer
 
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import com.smartstock.analyzer.data.CsvCandleParser
+import com.smartstock.analyzer.data.StockHistory
+import com.smartstock.analyzer.data.StockSearchResult
+import com.smartstock.analyzer.data.YahooFinanceClient
 import com.smartstock.analyzer.domain.analysis.StockAnalysis
 import com.smartstock.analyzer.domain.analysis.StockAnalysisEngine
+import com.smartstock.analyzer.domain.analysis.ResearchSignal
+import com.smartstock.analyzer.domain.forcast.ForecastDirection
+import com.smartstock.analyzer.domain.forcast.ThreeDayForecast
+import com.smartstock.analyzer.domain.forcast.ThreeDayForecastEngine
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
-import androidx.compose.runtime.Composable
+import kotlin.math.pow
 
 class MainActivity : ComponentActivity() {
-    private val engine = StockAnalysisEngine()
+
+    private val financeClient = YahooFinanceClient()
+    private val analysisEngine = StockAnalysisEngine()
+    private val forecastEngine = ThreeDayForecastEngine()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
-            var tab by remember { mutableStateOf(0) }
-            var symbol by remember { mutableStateOf("RELIANCE") }
-            var analysis by remember { mutableStateOf<StockAnalysis?>(null) }
-            var status by remember { mutableStateOf("Import a CSV containing at least 100 daily candles to analyse a stock.") }
+
+            var query by remember { mutableStateOf("") }
+
+            var suggestions by remember {
+                mutableStateOf<List<StockSearchResult>>(emptyList())
+            }
+
+            var history by remember {
+                mutableStateOf<StockHistory?>(null)
+            }
+
+            var analysis by remember {
+                mutableStateOf<StockAnalysis?>(null)
+            }
+
+            var forecast by remember {
+                mutableStateOf<ThreeDayForecast?>(null)
+            }
+
+            var status by remember {
+                mutableStateOf("Enter a company name or NSE/BSE symbol.")
+            }
+
             var loading by remember { mutableStateOf(false) }
+            var loadingHistory by remember { mutableStateOf(false) }
 
-            val csvPicker = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.OpenDocument()
-            ) { uri: Uri? ->
-                if (uri != null) {
-                    loading = true
-                    status = "Reading historical data…"
-                    lifecycleScope.launch {
-                        try {
-                            val parsed = withContext(Dispatchers.IO) {
-                                contentResolver.openInputStream(uri)?.use { CsvCandleParser.parse(it) }
-                                    ?: error("Unable to open the selected file.")
-                            }
-                            val result = withContext(Dispatchers.Default) {
-                                engine.analyze(symbol, parsed)
-                            }
-                            analysis = result
-                            status = "Analysed ${result.candlesAnalyzed} daily candles successfully."
-                        } catch (e: Exception) {
-                            status = e.message ?: "Unable to analyse this file."
-                            analysis = null
-                        } finally {
-                            loading = false
-                        }
-                    }
-                }
-            }
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF62D6A5),
+                    secondary = Color(0xFF8DB8FF),
+                    background = Color(0xFF0B1220),
+                    surface = Color(0xFF152238),
+                    onSurface = Color(0xFFF2F5FA)
+                )
+            ) {
 
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFF62D6A5),
-                secondary = Color(0xFF8DB8FF),
-                background = Color(0xFF0B1220),
-                surface = Color(0xFF152238),
-                onSurface = Color(0xFFF2F5FA)
-            )) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Scaffold(
-                        bottomBar = {
-                            NavigationBar {
-                                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("⌂") }, label = { Text("Home") })
-                                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("↗") }, label = { Text("Analyze") })
-                                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("▤") }, label = { Text("Portfolio") })
-                            }
-                        }
-                    ) { padding ->
-                        when (tab) {
-                            0 -> HomeScreen(Modifier.padding(padding), onAnalyze = { tab = 1 })
-                            1 -> AnalyzeScreen(
-                                modifier = Modifier.padding(padding),
-                                symbol = symbol,
-                                onSymbolChange = { symbol = it.uppercase(Locale.US).filter { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '&' } },
-                                onImport = { csvPicker.launch(arrayOf("text/*", "text/csv", "application/vnd.ms-excel")) },
-                                analysis = analysis,
-                                status = status,
-                                loading = loading
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+
+                        item {
+                            Text(
+                                "SMART STOCK ANALYZER",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge
                             )
-                            else -> PortfolioScreen(Modifier.padding(padding))
+
+                            Text(
+                                "Research before you invest",
+                                style = MaterialTheme.typography.headlineMedium
+                            )
+
+                            Text(
+                                "Indian equities · Long-term analysis",
+                                color = Color.LightGray
+                            )
+                        }
+
+                        item {
+                            Card {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Monthly investment budget")
+
+                                    Text(
+                                        "₹5,000",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+
+                                    Text(
+                                        "You make all purchases manually.",
+                                        color = Color.LightGray
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+
+                            Text(
+                                "Find a stock",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = {
+                                    query = it
+                                    suggestions = emptyList()
+                                    history = null
+                                    analysis = null
+                                    forecast = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = {
+                                    Text("Company name or symbol (e.g. TCS)")
+                                },
+                                singleLine = true
+                            )
+
+                            Button(
+                                onClick = {
+
+                                    loading = true
+                                    status = "Searching Indian listings..."
+
+                                    suggestions = emptyList()
+                                    history = null
+                                    analysis = null
+                                    forecast = null
+
+                                    lifecycleScope.launch {
+                                        try {
+
+                                            val found = withContext(
+                                                Dispatchers.IO
+                                            ) {
+                                                financeClient.search(query)
+                                            }
+
+                                            suggestions = found
+
+                                            status = if (found.isEmpty()) {
+                                                "No NSE/BSE listing found."
+                                            } else {
+                                                "Select the correct listing."
+                                            }
+
+                                        } catch (e: Exception) {
+                                            status = e.message
+                                                ?: "Search failed."
+                                        } finally {
+                                            loading = false
+                                        }
+                                    }
+                                },
+                                enabled = !loading && query.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (loading) "Searching..."
+                                    else "Search stock"
+                                )
+                            }
+                        }
+
+                        if (loading) {
+                            item {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        if (suggestions.isNotEmpty()) {
+
+                            item {
+                                Text(
+                                    "Choose a listing",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+
+                            items(suggestions) { stock ->
+
+                                Card {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+
+                                        Text(
+                                            stock.name,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+
+                                        Text(
+                                            "${stock.symbol} · ${stock.exchange}",
+                                            color = Color.LightGray
+                                        )
+
+                                        Button(
+                                            onClick = {
+
+                                                loadingHistory = true
+                                                status =
+                                                    "Downloading five years of history..."
+
+                                                history = null
+                                                analysis = null
+                                                forecast = null
+
+                                                lifecycleScope.launch {
+                                                    try {
+
+                                                        val loaded = withContext(
+                                                            Dispatchers.IO
+                                                        ) {
+                                                            financeClient.loadFiveYears(
+                                                                stock
+                                                            )
+                                                        }
+
+                                                        val computed = withContext(
+                                                            Dispatchers.Default
+                                                        ) {
+                                                            analysisEngine.analyze(
+                                                                stock.symbol,
+                                                                loaded.candles
+                                                            )
+                                                        }
+
+                                                        val computedForecast =
+                                                            withContext(
+                                                                Dispatchers.Default
+                                                            ) {
+                                                                forecastEngine.predict(
+                                                                    loaded.candles
+                                                                )
+                                                            }
+
+                                                        history = loaded
+                                                        analysis = computed
+                                                        forecast = computedForecast
+
+                                                        status =
+                                                            "Analysis completed. " +
+                                                                    "${loaded.candles.size} sessions analysed."
+
+                                                    } catch (e: Exception) {
+
+                                                        status = e.message
+                                                            ?: "Unable to load stock history."
+
+                                                    } finally {
+                                                        loadingHistory = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !loadingHistory,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Analyse stock")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (loadingHistory) {
+                            item {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator()
+                                    Text("Loading and analysing...")
+                                }
+                            }
+                        }
+
+                        item {
+                            Text(
+                                status,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+
+                        if (history != null &&
+                            analysis != null &&
+                            forecast != null
+                        ) {
+                            item {
+                                FiveYearReport(
+                                    history = history!!,
+                                    analysis = analysis!!,
+                                    forecast = forecast!!
+                                )
+                            }
+                        }
+
+                        item {
+                            Text(
+                                "Investment decisions are based on data quality " +
+                                        "and multiple checks. Historical performance " +
+                                        "does not guarantee future returns.",
+                                color = Color.LightGray,
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
                 }
@@ -121,122 +350,381 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HomeScreen(modifier: Modifier = Modifier, onAnalyze: () -> Unit) {
-    LazyColumn(modifier = modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Text("SMART STOCK ANALYZER", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text("Invest with research, not guesses.", style = MaterialTheme.typography.headlineMedium)
-            Text("Indian equities • Long-term research", color = Color.LightGray)
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Monthly investment budget", color = Color.LightGray)
-                    Text("₹5,000", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-                    Text("Annual contribution target: ₹60,000")
-                }
-            }
-        }
-        item { Text("Watchlist", style = MaterialTheme.typography.titleLarge) }
-        items(listOf("RELIANCE" to "Reliance Industries", "TCS" to "Tata Consultancy Services", "INFY" to "Infosys", "HDFCBANK" to "HDFC Bank", "ICICIBANK" to "ICICI Bank")) { stock ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(Modifier.fillMaxWidth().padding(15.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text(stock.first, style = MaterialTheme.typography.titleMedium)
-                        Text(stock.second, color = Color.LightGray)
-                    }
-                    Text("Import data to analyse", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-        item {
-            Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth()) { Text("Analyse a stock") }
-        }
-        item { Text("Market prices are not connected in this version. No live or delayed quote is displayed.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
-    }
-}
-
-@Composable
-private fun AnalyzeScreen(
-    modifier: Modifier,
-    symbol: String,
-    onSymbolChange: (String) -> Unit,
-    onImport: () -> Unit,
-    analysis: StockAnalysis?,
-    status: String,
-    loading: Boolean
+private fun FiveYearReport(
+    history: StockHistory,
+    analysis: StockAnalysis,
+    forecast: ThreeDayForecast
 ) {
-    LazyColumn(modifier = modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text("Stock analysis", style = MaterialTheme.typography.headlineMedium)
-            Text("Import historical daily OHLCV data as CSV. At least 100 sessions are required.", color = Color.LightGray)
-        }
-        item {
-            OutlinedTextField(
-                value = symbol,
-                onValueChange = onSymbolChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("NSE/BSE symbol") },
-                singleLine = true
+
+    val first = history.firstAdjustedClose
+    val last = history.lastAdjustedClose
+
+    // Current stock price
+    val currentStockPrice = history.candles.last().close
+
+// Illustrative 3-day price estimate
+    val predictedStockPrice = currentStockPrice *
+            (1.0 + (forecast.score.coerceIn(-100.0, 100.0) / 100.0) * 0.015)
+
+    val totalReturn = ((last / first) - 1.0) * 100.0
+
+    val years =
+        (history.candles.last().timestamp -
+                history.candles.first().timestamp).toDouble() /
+                (365.25 * 24 * 60 * 60)
+
+    val cagr = if (years > 0 && first > 0) {
+        (last / first).pow(1.0 / years).minus(1.0) * 100.0
+    } else {
+        0.0
+    }
+
+    val maxDrawdown = calculateMaxDrawdown(
+        history.candles.map { it.close }
+    )
+
+    val indicators = analysis.indicators
+
+    // Conservative decision:
+    // Do not show BUY until fundamental, valuation
+    // and broad-market checks are implemented and passed.
+    val buyDecision = "NOT BUY"
+
+    Card(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+
+            Text(
+                history.name,
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Text(
+                "${history.symbol} · ${history.exchange} · ${history.currency}",
+                color = Color.LightGray
+            )
+
+            HorizontalDivider()
+
+            // FINAL INVESTMENT DECISION
+
+            Text(
+                "FINAL INVESTMENT DECISION",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.LightGray
+            )
+
+            Text(
+                buyDecision,
+                color = Color.Red,
+                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.headlineLarge
+            )
+
+            Text(
+                "Fundamental, valuation and market-wide checks are not " +
+                        "yet available. BUY is disabled until these checks are completed.",
+                color = Color(0xFFFFD28A),
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            HorizontalDivider()
+
+            // FIVE YEAR ANALYSIS
+
+            Text(
+                "Five-Year Historical Analysis",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Metric(
+                "Latest adjusted close",
+                money(last, history.currency)
+            )
+
+            Metric(
+                "Total price return",
+                percent(totalReturn)
+            )
+
+            Metric(
+                "Annualised CAGR",
+                percent(cagr)
+            )
+
+            Metric(
+                "Maximum drawdown",
+                percent(maxDrawdown)
+            )
+
+            Metric(
+                "Daily sessions",
+                analysis.candlesAnalyzed.toString()
+            )
+
+            HorizontalDivider()
+
+            // TECHNICAL ANALYSIS
+
+            Text(
+                "Technical Analysis",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Metric(
+                "Technical signal",
+                analysis.signal.name
+            )
+
+            Metric(
+                "Technical score",
+                analysis.score.toString()
+            )
+
+            Metric(
+                "RSI (14)",
+                "%.2f".format(Locale.US, indicators.rsi14)
+            )
+
+            Metric(
+                "SMA (20)",
+                money(indicators.sma20, history.currency)
+            )
+
+            Metric(
+                "EMA (20)",
+                money(indicators.ema20, history.currency)
+            )
+
+            Metric(
+                "EMA (50)",
+                money(indicators.ema50, history.currency)
+            )
+
+            Metric(
+                "MACD histogram",
+                "%.3f".format(
+                    Locale.US,
+                    indicators.macdHistogram
+                )
+            )
+
+            Metric(
+                "Annualised volatility",
+                "%.1f%% · %s".format(
+                    Locale.US,
+                    indicators.annualizedVolatilityPercent,
+                    analysis.volatilityRisk
+                )
+            )
+
+            Text(
+                "Technical analysis explanations",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            analysis.explanations.forEach {
+                Text(
+                    "• $it",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            HorizontalDivider()
+
+            // THREE DAY FORECAST
+
+            Text(
+                "3-Day Stock Forecast",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Metric(
+                "Current stock price",
+                money(currentStockPrice, history.currency)
+            )
+
+            Metric(
+                "Predicted price after 3 days",
+                money(predictedStockPrice, history.currency)
+            )
+
+            val forecastColor = when (forecast.direction) {
+                ForecastDirection.UP -> Color(0xFF62D6A5)
+                ForecastDirection.DOWN -> Color(0xFFFF7070)
+                ForecastDirection.SIDEWAYS -> Color(0xFFFFD28A)
+                ForecastDirection.NO_CLEAR_DIRECTION -> Color.LightGray
+            }
+
+            Text(
+                forecast.direction.name.replace("_", " "),
+                color = forecastColor,
+                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Metric(
+                "UP score share",
+                "%.1f%%".format(
+                    Locale.US,
+                    forecast.upProbability
+                )
+            )
+
+            Metric(
+                "DOWN score share",
+                "%.1f%%".format(
+                    Locale.US,
+                    forecast.downProbability
+                )
+            )
+
+            Metric(
+                "SIDEWAYS score share",
+                "%.1f%%".format(
+                    Locale.US,
+                    forecast.sidewaysProbability
+                )
+            )
+
+            Metric(
+                "Signal strength",
+                forecast.confidence
+            )
+
+            Metric(
+                "Forecast score",
+                "%.1f".format(
+                    Locale.US,
+                    forecast.score
+                )
+            )
+
+            Text(
+                "Forecast supporting signals",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            forecast.reasons.forEach {
+                Text(
+                    "• $it",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Text(
+                forecast.warning,
+                color = Color(0xFFFFD28A),
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Text(
+                "Forecast percentages are heuristic score shares, " +
+                        "not statistically calibrated probabilities.",
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            HorizontalDivider()
+
+            Text(
+                "Data Information",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            Text(
+                "Source: ${history.dataSource}",
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Text(
+                "Last available date: " +
+                        formatDate(history.candles.last().timestamp),
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
             )
         }
-        item {
-            Button(onClick = onImport, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                Text(if (loading) "Analysing…" else "Choose historical CSV")
-            }
-        }
-        item { Text(status, color = MaterialTheme.colorScheme.secondary) }
-        if (analysis != null) {
-            item { AnalysisContent(analysis) }
-        }
-        item {
-            Text("CSV columns: date,open,high,low,close,volume", style = MaterialTheme.typography.labelMedium)
-            Text("Date format: YYYY-MM-DD or Unix epoch seconds. Use daily candles sorted oldest to newest. Corporate actions and adjusted prices can affect indicators.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-        }
     }
 }
 
 @Composable
-private fun AnalysisContent(result: StockAnalysis) {
-    val i = result.indicators
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(result.symbol, style = MaterialTheme.typography.titleLarge)
-            Text("₹${money(i.latestClose)}", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-            Text("Technical research: ${result.signal.name.replace('_', ' ')} • Score ${result.score}")
-            Text("Volatility risk: ${result.volatilityRisk.name}", color = Color.LightGray)
-            HorizontalMetric("SMA 20", i.sma20)
-            HorizontalMetric("EMA 20", i.ema20)
-            HorizontalMetric("EMA 50", i.ema50)
-            HorizontalMetric("RSI 14", i.rsi14)
-            HorizontalMetric("MACD", i.macd)
-            HorizontalMetric("MACD signal", i.macdSignal)
-            HorizontalMetric("MACD histogram", i.macdHistogram)
-            HorizontalMetric("20-session average volume", i.averageVolume20)
-            Text("Why this result", style = MaterialTheme.typography.titleMedium)
-            result.explanations.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-            Text("Technical screening only; this is not a personal buy/sell recommendation.", color = Color(0xFFFFD28A), style = MaterialTheme.typography.bodySmall)
+private fun Metric(
+    label: String,
+    value: String
+) {
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+
+        Text(
+            label,
+            color = Color.LightGray,
+            modifier = Modifier.weight(1f)
+        )
+
+        Text(
+            value,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+private fun calculateMaxDrawdown(
+    prices: List<Double>
+): Double {
+
+    var peak = Double.MIN_VALUE
+    var worst = 0.0
+
+    prices.forEach { price ->
+
+        if (price > peak) {
+            peak = price
+        }
+
+        if (peak > 0.0) {
+            worst = minOf(
+                worst,
+                (price / peak) - 1.0
+            )
         }
     }
+
+    return worst * 100.0
 }
 
-@Composable
-private fun HorizontalMetric(label: String, value: Double) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Color.LightGray)
-        Text(String.format(Locale.US, "%.2f", value))
+private fun formatDate(
+    epochSeconds: Long
+): String {
+
+    return SimpleDateFormat(
+        "dd MMM yyyy",
+        Locale.US
+    ).format(Date(epochSeconds * 1000))
+}
+
+private fun money(
+    value: Double,
+    currency: String
+): String {
+
+    val prefix = if (currency == "INR") {
+        "₹"
+    } else {
+        "$currency "
     }
+
+    return "$prefix${String.format(Locale.US, "%,.2f", value)}"
 }
 
-@Composable
-private fun PortfolioScreen(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Portfolio", style = MaterialTheme.typography.headlineMedium)
-        Text("Monthly investing budget", color = Color.LightGray)
-        Text("₹5,000", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Your Groww holdings are not connected. This version does not request your Groww password, PIN, OTP or API credentials.")
-        Text("Portfolio entry, dividend tracking and Groww integration are planned for a later release.", color = Color.LightGray)
-    }
+private fun percent(value: Double): String {
+    return String.format(Locale.US, "%.2f%%", value)
 }
-
-private fun money(value: Double): String = String.format(Locale.US, "%,.2f", value)
